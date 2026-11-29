@@ -1,3 +1,4 @@
+using System.Speech.Synthesis;
 using Windows.Storage.Streams;
 using SapiSynthesizer = System.Speech.Synthesis.SpeechSynthesizer;
 using WinRtSynthesizer = Windows.Media.SpeechSynthesis.SpeechSynthesizer;
@@ -50,16 +51,17 @@ sealed class SapiVoice : IVoice
     readonly SapiSynthesizer synthesizer = new();
     readonly Lock gate = new();
 
-    public SapiVoice(string name)
+    public SapiVoice(string name, bool isNatural)
     {
         synthesizer.SelectVoice(name);
         synthesizer.Rate = Rate;
         Name = name;
+        IsNatural = isNatural;
     }
 
     public string Name { get; }
 
-    public bool IsNatural => VoiceCatalog.IsNaturalName(Name);
+    public bool IsNatural { get; }
 
     public Task<Audio> SynthesizeAsync(string text) => Task.Run(() =>
     {
@@ -89,17 +91,13 @@ sealed class SapiVoice : IVoice
 
 static class VoiceCatalog
 {
-    public static bool IsNaturalName(string name) =>
-        name.Contains("Natural", StringComparison.OrdinalIgnoreCase)
-        && !name.Contains("Online", StringComparison.OrdinalIgnoreCase);
-
     public static IVoice Create(string? forced)
     {
         if (forced is not null)
         {
-            var sapi = SapiFrenchVoices().FirstOrDefault(n => n.Contains(forced, StringComparison.OrdinalIgnoreCase));
+            var sapi = SapiFrenchVoices().FirstOrDefault(v => v.Name.Contains(forced, StringComparison.OrdinalIgnoreCase));
             if (sapi is not null)
-                return new SapiVoice(sapi);
+                return new SapiVoice(sapi.Name, sapi.IsLocalNatural);
 
             var winRt = WinRtSynthesizer.AllVoices.FirstOrDefault(v => v.DisplayName.Contains(forced, StringComparison.OrdinalIgnoreCase));
             if (winRt is not null)
@@ -115,9 +113,9 @@ static class VoiceCatalog
     {
         try
         {
-            var natural = SapiFrenchVoices().Where(IsNaturalName).ToList();
-            var name = natural.FirstOrDefault(n => n.Contains("Denise", StringComparison.OrdinalIgnoreCase)) ?? natural.FirstOrDefault();
-            return name is null ? null : new SapiVoice(name);
+            var natural = SapiFrenchVoices().Where(v => v.IsLocalNatural).ToList();
+            var voice = natural.FirstOrDefault(v => v.Name.Contains("Denise", StringComparison.OrdinalIgnoreCase)) ?? natural.FirstOrDefault();
+            return voice is null ? null : new SapiVoice(voice.Name, isNatural: true);
         }
         catch (Exception ex)
         {
@@ -139,13 +137,30 @@ static class VoiceCatalog
         return new WinRtVoice(info);
     }
 
-    static List<string> SapiFrenchVoices()
+    static List<SapiEntry> SapiFrenchVoices()
     {
         using var probe = new SapiSynthesizer();
-        return probe.GetInstalledVoices()
-            .Where(v => v.Enabled && v.VoiceInfo?.Culture?.TwoLetterISOLanguageName == "fr")
-            .Select(v => v.VoiceInfo.Name)
-            .OfType<string>()
-            .ToList();
+        var voices = new List<SapiEntry>();
+        foreach (var installed in probe.GetInstalledVoices())
+        {
+            var info = installed.VoiceInfo;
+            if (!installed.Enabled || info?.Name is not { } name || info.Culture?.TwoLetterISOLanguageName != "fr")
+                continue;
+
+            voices.Add(new SapiEntry(name, IsLocalNatural(name, info)));
+        }
+
+        return voices;
     }
+
+    static bool IsLocalNatural(string name, VoiceInfo info)
+    {
+        if (info.AdditionalInfo.TryGetValue("NaturalVoiceType", out var type) && type is not null)
+            return type.Contains("Local", StringComparison.OrdinalIgnoreCase);
+
+        return name.Contains("Natural", StringComparison.OrdinalIgnoreCase)
+            && !name.Contains("Online", StringComparison.OrdinalIgnoreCase);
+    }
+
+    sealed record SapiEntry(string Name, bool IsLocalNatural);
 }
