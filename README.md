@@ -14,13 +14,15 @@ L'appli vit dans la zone de notification (icône de haut-parleur près de l'horl
 
 - Copie la sélection avec un Ctrl+C simulé, puis remet le presse-papiers tel qu'il était.
 - Retire les liens et les symboles de mise en forme (titres, puces, gras, tableaux) avant la lecture.
-- Lit avec la voix française de Windows (Julie par défaut, une voix « Natural » si elle est installée).
+- Lit avec la voix française de Windows (Julie par défaut, une voix « Natural » si elle est installée), un peu plus vite que la normale (x1,2).
 - Journal : `%LOCALAPPDATA%\LisMoi\lis-moi.log` (longueurs et durées seulement, jamais le texte lu).
 
-## Compiler
+## Installer ou mettre à jour
 
 ```powershell
-dotnet build -c Release
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
+
+Le script publie l'appli dans `%LOCALAPPDATA%\Programs\LisMoi`, ajoute un raccourci dans le dossier Démarrage de Windows et la relance. Pour ne plus la lancer au démarrage, supprime `Lis-moi.lnk` dans `shell:startup`.
 
 Prérequis : SDK .NET 10, Windows 10 2004 ou plus récent.
