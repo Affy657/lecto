@@ -1,72 +1,80 @@
 using System.Diagnostics;
 using Windows.Media.Core;
 using Windows.Media.Playback;
-using Windows.Media.SpeechSynthesis;
 
 namespace LisMoi;
 
 sealed class Reader : IDisposable
 {
-    const double SpeakingRate = 1.2;
-
-    readonly SynchronizationContext ui;
-    readonly SpeechSynthesizer synthesizer = new();
-    readonly Stopwatch elapsed = new();
+    readonly string? forcedVoice;
+    IVoice voice;
     MediaPlayer? player;
+    TaskCompletionSource<bool>? playback;
     int session;
 
-    public Reader(SynchronizationContext ui)
+    public Reader(string? forcedVoice)
     {
-        this.ui = ui;
-        synthesizer.Voice = PickVoice();
-        synthesizer.Options.SpeakingRate = SpeakingRate;
+        this.forcedVoice = forcedVoice;
+        voice = VoiceCatalog.Create(forcedVoice);
     }
 
     public event Action<bool>? PlayingChanged;
 
+    public event Action<string>? VoiceChanged;
+
     public bool IsPlaying { get; private set; }
 
-    public string VoiceName => synthesizer.Voice.DisplayName;
+    public string VoiceName => voice.Name;
 
     public async Task SpeakAsync(string text)
     {
         Stop();
         int token = ++session;
         SetPlaying(true);
+        UpgradeVoice();
 
-        SpeechSynthesisStream stream;
-        var synthesis = Stopwatch.StartNew();
-        try
+        var chunks = Chunker.Split(text);
+        Log.Write($"Lecture de {text.Length} caractères en {chunks.Count} morceau(x) avec {voice.Name}");
+        var total = Stopwatch.StartNew();
+
+        Task<Audio>? pending = SynthesizeAsync(chunks[0]);
+        for (int i = 0; i < chunks.Count; i++)
         {
-            stream = await synthesizer.SynthesizeTextToStreamAsync(text);
-        }
-        catch (Exception ex)
-        {
-            Log.Write($"Échec de la synthèse : {ex.Message}");
-            if (token == session)
-                SetPlaying(false);
-            return;
+            Audio audio;
+            try
+            {
+                audio = await pending!;
+            }
+            catch (Exception ex)
+            {
+                Log.Write($"Échec de la synthèse : {ex.Message}");
+                break;
+            }
+
+            if (token != session)
+            {
+                audio.Dispose();
+                return;
+            }
+
+            if (i == 0)
+                Log.Write($"Début de la lecture après {total.ElapsedMilliseconds} ms");
+
+            pending = i + 1 < chunks.Count ? SynthesizeAsync(chunks[i + 1]) : null;
+            bool completed = await PlayAsync(audio);
+            if (!completed || token != session)
+            {
+                Discard(pending);
+                return;
+            }
         }
 
         if (token != session)
-        {
-            stream.Dispose();
             return;
-        }
 
-        Log.Write($"Synthèse prête en {synthesis.ElapsedMilliseconds} ms");
-
-        var next = new MediaPlayer
-        {
-            AudioCategory = MediaPlayerAudioCategory.Speech,
-            Source = MediaSource.CreateFromStream(stream, stream.ContentType),
-        };
-        next.CommandManager.IsEnabled = false;
-        next.MediaEnded += (_, _) => ui.Post(_ => End(token, "terminée"), null);
-        next.MediaFailed += (_, e) => ui.Post(_ => End(token, $"en échec ({e.ErrorMessage})"), null);
-        player = next;
-        elapsed.Restart();
-        next.Play();
+        Log.Write($"Lecture terminée après {total.Elapsed.TotalSeconds:0.0} s");
+        ReleasePlayer();
+        SetPlaying(false);
     }
 
     public void Stop()
@@ -76,6 +84,7 @@ sealed class Reader : IDisposable
 
         session++;
         ReleasePlayer();
+        playback?.TrySetResult(false);
         SetPlaying(false);
         Log.Write("Lecture arrêtée");
     }
@@ -84,17 +93,64 @@ sealed class Reader : IDisposable
     {
         session++;
         ReleasePlayer();
-        synthesizer.Dispose();
+        playback?.TrySetResult(false);
+        voice.Dispose();
     }
 
-    void End(int token, string outcome)
+    void UpgradeVoice()
     {
-        if (token != session)
+        if (forcedVoice is not null || voice.IsNatural)
             return;
 
-        Log.Write($"Lecture {outcome} après {elapsed.Elapsed.TotalSeconds:0.0} s");
+        var natural = VoiceCatalog.CreateNatural();
+        if (natural is not null)
+            SwitchTo(natural);
+    }
+
+    async Task<Audio> SynthesizeAsync(string chunk)
+    {
+        try
+        {
+            return await voice.SynthesizeAsync(chunk);
+        }
+        catch (Exception ex) when (voice is SapiVoice && forcedVoice is null)
+        {
+            Log.Write($"Échec de {voice.Name} ({ex.Message}), retour à la voix Windows");
+            SwitchTo(VoiceCatalog.Fallback());
+            return await voice.SynthesizeAsync(chunk);
+        }
+    }
+
+    Task<bool> PlayAsync(Audio audio)
+    {
         ReleasePlayer();
-        SetPlaying(false);
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var next = new MediaPlayer
+        {
+            AudioCategory = MediaPlayerAudioCategory.Speech,
+            Source = MediaSource.CreateFromStream(audio.Stream, audio.ContentType),
+        };
+        next.CommandManager.IsEnabled = false;
+        next.MediaEnded += (_, _) => done.TrySetResult(true);
+        next.MediaFailed += (_, e) =>
+        {
+            Log.Write($"Échec de lecture d'un morceau : {e.ErrorMessage}");
+            done.TrySetResult(true);
+        };
+
+        player = next;
+        playback = done;
+        next.Play();
+        return done.Task;
+    }
+
+    void SwitchTo(IVoice next)
+    {
+        var previous = voice;
+        voice = next;
+        previous.Dispose();
+        Log.Write($"Voix : {next.Name}");
+        VoiceChanged?.Invoke(next.Name);
     }
 
     void ReleasePlayer()
@@ -117,15 +173,10 @@ sealed class Reader : IDisposable
         PlayingChanged?.Invoke(playing);
     }
 
-    static VoiceInformation PickVoice()
-    {
-        var french = SpeechSynthesizer.AllVoices
-            .Where(v => v.Language.StartsWith("fr", StringComparison.OrdinalIgnoreCase))
-            .ToList();
-
-        return french.FirstOrDefault(v => v.DisplayName.Contains("Natural", StringComparison.OrdinalIgnoreCase))
-            ?? french.FirstOrDefault(v => v.DisplayName.Contains("Julie", StringComparison.OrdinalIgnoreCase))
-            ?? french.FirstOrDefault()
-            ?? SpeechSynthesizer.DefaultVoice;
-    }
+    static void Discard(Task<Audio>? pending) =>
+        pending?.ContinueWith(t =>
+        {
+            if (t.IsCompletedSuccessfully)
+                t.Result.Dispose();
+        }, TaskScheduler.Default);
 }

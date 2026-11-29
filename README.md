@@ -14,7 +14,15 @@ L'appli vit dans la zone de notification (icône de haut-parleur près de l'horl
 
 - Copie la sélection avec un Ctrl+C simulé, puis remet le presse-papiers tel qu'il était.
 - Retire les liens et les symboles de mise en forme (titres, puces, gras, tableaux) avant la lecture.
-- Lit avec la voix française de Windows (Julie par défaut, une voix « Natural » si elle est installée), un peu plus vite que la normale (x1,2).
+- Lit un peu plus vite que la normale, par morceaux : le premier part tout de suite, les suivants sont préparés pendant la lecture.
+- Voix : une voix naturelle française locale (Denise en priorité) si elle est accessible aux applis, sinon Julie. Le changement se fait tout seul à la lecture suivante, et si la voix naturelle tombe en panne, l'appli revient à Julie.
+
+## Voix naturelle (Denise)
+
+1. Paramètres > Accessibilité > Narrateur > Ajouter des voix : installer « Microsoft Denise (Natural) ».
+2. Installer [NaturalVoiceSAPIAdapter](https://github.com/gexgd0419/NaturalVoiceSAPIAdapter), qui rend ces voix utilisables par les applis (outil tiers, non officiel).
+
+Pour tester une voix précise : `LisMoi.exe --voix "Hortense"`.
 - Journal : `%LOCALAPPDATA%\LisMoi\lis-moi.log` (longueurs et durées seulement, jamais le texte lu).
 
 ## Installer ou mettre à jour
