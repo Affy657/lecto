@@ -12,17 +12,18 @@ sealed class TrayApp : ApplicationContext
     readonly Icon activeIcon = TrayIcons.Create(active: true);
     bool capturing;
 
-    public TrayApp()
+    public TrayApp(string? forcedVoice)
     {
-        var ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
-        reader = new Reader(ui);
+        reader = new Reader(forcedVoice);
         reader.PlayingChanged += OnPlayingChanged;
         Log.Write($"Voix : {reader.VoiceName}");
 
         stopItem = new ToolStripMenuItem("Arrêter la lecture", null, (_, _) => reader.Stop()) { Enabled = false };
+        var voiceItem = new ToolStripMenuItem($"Voix : {reader.VoiceName}") { Enabled = false };
+        reader.VoiceChanged += name => voiceItem.Text = $"Voix : {name}";
         var menu = new ContextMenuStrip();
         menu.Items.Add(new ToolStripMenuItem($"Raccourci : {Shortcut}") { Enabled = false });
-        menu.Items.Add(new ToolStripMenuItem($"Voix : {reader.VoiceName}") { Enabled = false });
+        menu.Items.Add(voiceItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(stopItem);
         menu.Items.Add(new ToolStripMenuItem("Quitter", null, (_, _) => ExitThread()));
