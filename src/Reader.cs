@@ -7,6 +7,8 @@ namespace LisMoi;
 
 sealed class Reader : IDisposable
 {
+    const double SpeakingRate = 1.2;
+
     readonly SynchronizationContext ui;
     readonly SpeechSynthesizer synthesizer = new();
     readonly Stopwatch elapsed = new();
@@ -17,6 +19,7 @@ sealed class Reader : IDisposable
     {
         this.ui = ui;
         synthesizer.Voice = PickVoice();
+        synthesizer.Options.SpeakingRate = SpeakingRate;
     }
 
     public event Action<bool>? PlayingChanged;
