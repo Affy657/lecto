@@ -1,4 +1,4 @@
-namespace LisMoi;
+namespace Lecto;
 
 sealed class TrayApp : ApplicationContext
 {
@@ -31,7 +31,7 @@ sealed class TrayApp : ApplicationContext
         tray = new NotifyIcon
         {
             Icon = idleIcon,
-            Text = $"Lis-moi : sélectionne du texte puis {Shortcut}",
+            Text = $"Lecto : sélectionne du texte puis {Shortcut}",
             ContextMenuStrip = menu,
             Visible = true,
         };
@@ -40,7 +40,7 @@ sealed class TrayApp : ApplicationContext
         if (!hotKey.Registered)
         {
             Log.Write("Raccourci déjà pris");
-            MessageBox.Show($"Le raccourci {Shortcut} est déjà utilisé par une autre application.", "Lis-moi");
+            MessageBox.Show($"Le raccourci {Shortcut} est déjà utilisé par une autre application.", "Lecto");
             return;
         }
 
@@ -68,7 +68,7 @@ sealed class TrayApp : ApplicationContext
             if (selection is null)
             {
                 Log.Write("Aucun texte sélectionné");
-                tray.ShowBalloonTip(2000, "Lis-moi", "Rien à lire : sélectionne d'abord du texte.", ToolTipIcon.None);
+                tray.ShowBalloonTip(2000, "Lecto", "Rien à lire : sélectionne d'abord du texte.", ToolTipIcon.None);
                 return;
             }
 
@@ -92,7 +92,7 @@ sealed class TrayApp : ApplicationContext
     void OnPlayingChanged(bool playing)
     {
         tray.Icon = playing ? activeIcon : idleIcon;
-        tray.Text = playing ? $"Lis-moi : lecture en cours ({Shortcut} pour arrêter)" : $"Lis-moi : sélectionne du texte puis {Shortcut}";
+        tray.Text = playing ? $"Lecto : lecture en cours ({Shortcut} pour arrêter)" : $"Lecto : sélectionne du texte puis {Shortcut}";
         stopItem.Enabled = playing;
     }
 

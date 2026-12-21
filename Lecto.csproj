@@ -9,9 +9,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <AssemblyName>LisMoi</AssemblyName>
-    <RootNamespace>LisMoi</RootNamespace>
-    <Product>Lis-moi</Product>
+    <AssemblyName>Lecto</AssemblyName>
+    <RootNamespace>Lecto</RootNamespace>
+    <Product>Lecto</Product>
     <Version>0.1.0</Version>
   </PropertyGroup>
 

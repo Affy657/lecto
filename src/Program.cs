@@ -1,4 +1,4 @@
-namespace LisMoi;
+namespace Lecto;
 
 static class Program
 {
@@ -8,10 +8,10 @@ static class Program
         int voiceArg = Array.IndexOf(args, "--voix");
         string? forcedVoice = voiceArg >= 0 && voiceArg + 1 < args.Length ? args[voiceArg + 1] : null;
 
-        using var mutex = new Mutex(true, "LisMoi.Instance", out bool first);
+        using var mutex = new Mutex(true, "Lecto.Instance", out bool first);
         if (!first)
         {
-            MessageBox.Show("Lis-moi est déjà lancé (icône près de l'horloge).", "Lis-moi");
+            MessageBox.Show("Lecto est déjà lancé (icône près de l'horloge).", "Lecto");
             return;
         }
 

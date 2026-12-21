@@ -1,4 +1,4 @@
-# Lis-moi
+# Lecto
 
 Petite appli Windows qui lit à voix haute le texte sélectionné, dans n'importe quelle application.
 
@@ -22,8 +22,8 @@ L'appli vit dans la zone de notification (icône de haut-parleur près de l'horl
 1. Paramètres > Accessibilité > Narrateur > Ajouter des voix : installer « Microsoft Denise (Natural) ».
 2. Installer [NaturalVoiceSAPIAdapter](https://github.com/gexgd0419/NaturalVoiceSAPIAdapter), qui rend ces voix utilisables par les applis (outil tiers, non officiel).
 
-Pour tester une voix précise : `LisMoi.exe --voix "Hortense"`.
-- Journal : `%LOCALAPPDATA%\LisMoi\lis-moi.log` (longueurs et durées seulement, jamais le texte lu).
+Pour tester une voix précise : `Lecto.exe --voix "Hortense"`.
+- Journal : `%LOCALAPPDATA%\Lecto\lecto.log` (longueurs et durées seulement, jamais le texte lu).
 
 ## Installer ou mettre à jour
 
@@ -31,6 +31,6 @@ Pour tester une voix précise : `LisMoi.exe --voix "Hortense"`.
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
-Le script publie l'appli dans `%LOCALAPPDATA%\Programs\LisMoi`, ajoute un raccourci dans le dossier Démarrage de Windows et la relance. Pour ne plus la lancer au démarrage, supprime `Lis-moi.lnk` dans `shell:startup`.
+Le script publie l'appli dans `%LOCALAPPDATA%\Programs\Lecto`, ajoute un raccourci dans le dossier Démarrage de Windows et la relance. Pour ne plus la lancer au démarrage, supprime `Lecto.lnk` dans `shell:startup`.
 
 Prérequis : SDK .NET 10, Windows 10 2004 ou plus récent.

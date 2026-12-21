@@ -3,7 +3,7 @@ using Windows.Storage.Streams;
 using SapiSynthesizer = System.Speech.Synthesis.SpeechSynthesizer;
 using WinRtSynthesizer = Windows.Media.SpeechSynthesis.SpeechSynthesizer;
 
-namespace LisMoi;
+namespace Lecto;
 
 sealed record Audio(IRandomAccessStream Stream, string ContentType) : IDisposable
 {

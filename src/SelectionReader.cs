@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace LisMoi;
+namespace Lecto;
 
 static class SelectionReader
 {
