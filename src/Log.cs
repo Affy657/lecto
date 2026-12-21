@@ -1,9 +1,9 @@
-namespace LisMoi;
+namespace Lecto;
 
 static class Log
 {
     static readonly string FilePath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LisMoi", "lis-moi.log");
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Lecto", "lecto.log");
 
     static readonly Lock Gate = new();
 

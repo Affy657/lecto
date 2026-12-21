@@ -1,4 +1,4 @@
-namespace LisMoi;
+namespace Lecto;
 
 sealed class HotKeyWindow : NativeWindow, IDisposable
 {

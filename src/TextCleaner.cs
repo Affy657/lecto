@@ -1,7 +1,7 @@
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace LisMoi;
+namespace Lecto;
 
 static partial class TextCleaner
 {

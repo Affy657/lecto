@@ -2,7 +2,7 @@ using System.Diagnostics;
 using Windows.Media.Core;
 using Windows.Media.Playback;
 
-namespace LisMoi;
+namespace Lecto;
 
 sealed class Reader : IDisposable
 {

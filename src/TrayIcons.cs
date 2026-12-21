@@ -2,7 +2,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using Microsoft.Win32;
 
-namespace LisMoi;
+namespace Lecto;
 
 static class TrayIcons
 {
