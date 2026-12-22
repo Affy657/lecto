@@ -7,14 +7,16 @@ sealed class TrayApp : ApplicationContext
     readonly NotifyIcon tray;
     readonly ToolStripMenuItem stopItem;
     readonly HotKeyWindow hotKey;
+    readonly Settings settings = Settings.Load();
     readonly Reader reader;
     readonly Icon idleIcon = TrayIcons.Create(active: false);
     readonly Icon activeIcon = TrayIcons.Create(active: true);
     bool capturing;
+    SettingsWindow? window;
 
     public TrayApp(string? forcedVoice)
     {
-        reader = new Reader(forcedVoice);
+        reader = new Reader(settings, forcedVoice);
         reader.PlayingChanged += OnPlayingChanged;
         Log.Write($"Voix : {reader.VoiceName}");
 
@@ -22,6 +24,8 @@ sealed class TrayApp : ApplicationContext
         var voiceItem = new ToolStripMenuItem($"Voix : {reader.VoiceName}") { Enabled = false };
         reader.VoiceChanged += name => voiceItem.Text = $"Voix : {name}";
         var menu = new ContextMenuStrip();
+        menu.Items.Add(new ToolStripMenuItem("Réglages", null, (_, _) => ShowSettings()));
+        menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(new ToolStripMenuItem($"Raccourci : {Shortcut}") { Enabled = false });
         menu.Items.Add(voiceItem);
         menu.Items.Add(new ToolStripSeparator());
@@ -34,6 +38,11 @@ sealed class TrayApp : ApplicationContext
             Text = $"Lecto : sélectionne du texte puis {Shortcut}",
             ContextMenuStrip = menu,
             Visible = true,
+        };
+        tray.MouseClick += (_, e) =>
+        {
+            if (e.Button == MouseButtons.Left)
+                ShowSettings();
         };
 
         hotKey = new HotKeyWindow(HotKeyWindow.ModWin | HotKeyWindow.ModAlt, Keys.Space);
@@ -49,6 +58,22 @@ sealed class TrayApp : ApplicationContext
     }
 
     public bool Started { get; }
+
+    public void ShowSettings()
+    {
+        if (window is null)
+        {
+            window = new SettingsWindow(settings, reader);
+            window.Closed += (_, _) => window = null;
+            System.Windows.Forms.Integration.ElementHost.EnableModelessKeyboardInterop(window);
+            window.Show();
+        }
+
+        if (window.WindowState == System.Windows.WindowState.Minimized)
+            window.WindowState = System.Windows.WindowState.Normal;
+
+        window.Activate();
+    }
 
     async void OnHotKey()
     {
@@ -98,6 +123,7 @@ sealed class TrayApp : ApplicationContext
 
     protected override void ExitThreadCore()
     {
+        window?.Close();
         hotKey.Dispose();
         reader.Dispose();
         tray.Visible = false;
