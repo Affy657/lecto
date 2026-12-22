@@ -44,3 +44,8 @@ Au démarrage de Windows, l'appli est lancée par la tâche planifiée « Lecto 
 Les icônes sont dessinées par `scripts\icone.ps1`.
 
 Prérequis : SDK .NET 10, Windows 10 2004 ou plus récent.
+
+
+## Licence
+
+[MIT](LICENSE)
