@@ -5,7 +5,7 @@ using WinRtSynthesizer = Windows.Media.SpeechSynthesis.SpeechSynthesizer;
 
 namespace Lecto;
 
-sealed record Audio(IRandomAccessStream Stream, string ContentType) : IDisposable
+sealed record Audio(IRandomAccessStream Stream, string ContentType, double Speed) : IDisposable
 {
     public void Dispose() => Stream.Dispose();
 }
@@ -16,29 +16,28 @@ interface IVoice : IDisposable
 
     bool IsNatural { get; }
 
-    Task<Audio> SynthesizeAsync(string text);
+    /// <summary>Prépare le son à la vitesse la plus proche que sait faire la voix (<see cref="Audio.Speed"/>).</summary>
+    Task<Audio> SynthesizeAsync(string text, double speed);
 }
 
 sealed class WinRtVoice : IVoice
 {
-    const double SpeakingRate = 1.2;
-
     readonly WinRtSynthesizer synthesizer = new();
 
     public WinRtVoice(Windows.Media.SpeechSynthesis.VoiceInformation info)
     {
         synthesizer.Voice = info;
-        synthesizer.Options.SpeakingRate = SpeakingRate;
     }
 
     public string Name => synthesizer.Voice.DisplayName;
 
     public bool IsNatural => false;
 
-    public async Task<Audio> SynthesizeAsync(string text)
+    public async Task<Audio> SynthesizeAsync(string text, double speed)
     {
+        synthesizer.Options.SpeakingRate = speed;
         var stream = await synthesizer.SynthesizeTextToStreamAsync(text);
-        return new Audio(stream, stream.ContentType);
+        return new Audio(stream, stream.ContentType, speed);
     }
 
     public void Dispose() => synthesizer.Dispose();
@@ -46,15 +45,12 @@ sealed class WinRtVoice : IVoice
 
 sealed class SapiVoice : IVoice
 {
-    const int Rate = 2;
-
     readonly SapiSynthesizer synthesizer = new();
     readonly Lock gate = new();
 
     public SapiVoice(string name, bool isNatural)
     {
         synthesizer.SelectVoice(name);
-        synthesizer.Rate = Rate;
         Name = name;
         IsNatural = isNatural;
     }
@@ -63,13 +59,15 @@ sealed class SapiVoice : IVoice
 
     public bool IsNatural { get; }
 
-    public Task<Audio> SynthesizeAsync(string text) => Task.Run(() =>
+    public Task<Audio> SynthesizeAsync(string text, double speed) => Task.Run(() =>
     {
+        int rate = Enumerable.Range(-10, 21).MinBy(r => Math.Abs(SpeedOf(r) - speed));
         var buffer = new MemoryStream();
         lock (gate)
         {
             try
             {
+                synthesizer.Rate = rate;
                 synthesizer.SetOutputToWaveStream(buffer);
                 synthesizer.Speak(text);
             }
@@ -83,30 +81,69 @@ sealed class SapiVoice : IVoice
             throw new InvalidOperationException("la voix n'a produit aucun son");
 
         buffer.Position = 0;
-        return new Audio(buffer.AsRandomAccessStream(), "audio/wav");
+        return new Audio(buffer.AsRandomAccessStream(), "audio/wav", SpeedOf(rate));
     });
 
-    public void Dispose() => synthesizer.Dispose();
+    // En arrière-plan : une synthèse en cours garde le verrou le temps de finir.
+    public void Dispose() => Task.Run(() =>
+    {
+        lock (gate)
+            synthesizer.Dispose();
+    });
+
+    // Vitesses mesurées sur Denise ; les voix SAPI classiques suivent 3^(cran / 10).
+    double SpeedOf(int rate) => IsNatural
+        ? 1 + rate * (rate > 0 ? 0.2 : 0.066)
+        : Math.Pow(3, rate / 10.0);
 }
 
 static class VoiceCatalog
 {
-    public static IVoice Create(string? forced)
+    /// <summary>Voix proposées dans les réglages : la naturelle locale, puis celles de Windows.</summary>
+    public static List<string> FrenchVoices()
     {
-        if (forced is not null)
+        var names = new List<string>();
+        try
         {
-            var sapi = SapiFrenchVoices().FirstOrDefault(v => v.Name.Contains(forced, StringComparison.OrdinalIgnoreCase));
+            names.AddRange(SapiFrenchVoices().Where(v => v.IsLocalNatural).Select(v => v.Name));
+            names.AddRange(WinRtFrenchVoices().Select(v => v.DisplayName));
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"Liste des voix incomplète : {ex.Message}");
+        }
+
+        return names.Distinct().ToList();
+    }
+
+    public static IVoice Create(string? wanted) =>
+        (wanted is null ? null : Find(wanted)) ?? CreateNatural() ?? Fallback();
+
+    public static IVoice? Find(string wanted)
+    {
+        try
+        {
+            // Le nom exact d'une voix Windows passe avant son double SAPI (« Hortense » et « Hortense Desktop »).
+            var exact = WinRtFrenchVoices().FirstOrDefault(v => v.DisplayName == wanted);
+            if (exact is not null)
+                return new WinRtVoice(exact);
+
+            var sapi = SapiFrenchVoices().FirstOrDefault(v => v.Name.Contains(wanted, StringComparison.OrdinalIgnoreCase));
             if (sapi is not null)
                 return new SapiVoice(sapi.Name, sapi.IsLocalNatural);
 
-            var winRt = WinRtSynthesizer.AllVoices.FirstOrDefault(v => v.DisplayName.Contains(forced, StringComparison.OrdinalIgnoreCase));
+            var winRt = WinRtSynthesizer.AllVoices.FirstOrDefault(v => v.DisplayName.Contains(wanted, StringComparison.OrdinalIgnoreCase));
             if (winRt is not null)
                 return new WinRtVoice(winRt);
 
-            Log.Write($"Voix « {forced} » introuvable");
+            Log.Write($"Voix « {wanted} » introuvable");
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"Voix « {wanted} » indisponible : {ex.Message}");
         }
 
-        return CreateNatural() ?? Fallback();
+        return null;
     }
 
     public static IVoice? CreateNatural()
@@ -126,9 +163,7 @@ static class VoiceCatalog
 
     public static IVoice Fallback()
     {
-        var french = WinRtSynthesizer.AllVoices
-            .Where(v => v.Language.StartsWith("fr", StringComparison.OrdinalIgnoreCase))
-            .ToList();
+        var french = WinRtFrenchVoices();
 
         var info = french.FirstOrDefault(v => v.DisplayName.Contains("Julie", StringComparison.OrdinalIgnoreCase))
             ?? french.FirstOrDefault()
@@ -136,6 +171,11 @@ static class VoiceCatalog
 
         return new WinRtVoice(info);
     }
+
+    static List<Windows.Media.SpeechSynthesis.VoiceInformation> WinRtFrenchVoices() =>
+        WinRtSynthesizer.AllVoices
+            .Where(v => v.Language.StartsWith("fr", StringComparison.OrdinalIgnoreCase))
+            .ToList();
 
     static List<SapiEntry> SapiFrenchVoices()
     {

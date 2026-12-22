@@ -35,6 +35,25 @@ static partial class Native
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool DestroyIcon(nint icon);
 
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool AllowSetForegroundWindow(int processId);
+
+    [LibraryImport("dwmapi.dll")]
+    private static partial int DwmSetWindowAttribute(nint window, int attribute, in int value, int size);
+
+    /// <summary>Laisse l'instance déjà lancée passer sa fenêtre au premier plan.</summary>
+    public static void AllowAnyForegroundWindow() => AllowSetForegroundWindow(-1);
+
+    /// <summary>Barre de titre sombre, de la couleur donnée (0xBBGGRR) sur Windows 11.</summary>
+    public static void SetTitleBar(nint window, int color)
+    {
+        const int useDarkMode = 20;
+        const int captionColor = 35;
+        DwmSetWindowAttribute(window, useDarkMode, 1, sizeof(int));
+        DwmSetWindowAttribute(window, captionColor, color, sizeof(int));
+    }
+
     public static bool IsKeyDown(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
 
     public static void SendCtrlC()
