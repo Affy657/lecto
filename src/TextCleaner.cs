@@ -5,12 +5,14 @@ namespace Lecto;
 
 static partial class TextCleaner
 {
-    public static string ForSpeech(string text)
+    /// <param name="html">La version HTML du même texte, si l'appli l'a copiée : elle dit où est le code.</param>
+    public static string ForSpeech(string text, string? html = null)
     {
         var result = new StringBuilder();
-        foreach (var raw in text.Replace("\r\n", "\n").Split('\n'))
+        foreach (var raw in CodeBlocks.Announce(text, html).Split('\n'))
         {
             var line = Url().Replace(raw, "");
+            line = FilePaths.Shorten(line);
             line = LineMarker().Replace(line, "");
             line = line.Replace("**", "").Replace("__", "").Replace("`", "").Replace("*", "");
             line = line.Replace("|", ", ");

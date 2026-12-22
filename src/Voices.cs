@@ -1,14 +1,9 @@
 using System.Speech.Synthesis;
-using Windows.Storage.Streams;
+using Windows.Media.Core;
 using SapiSynthesizer = System.Speech.Synthesis.SpeechSynthesizer;
 using WinRtSynthesizer = Windows.Media.SpeechSynthesis.SpeechSynthesizer;
 
 namespace Lecto;
-
-sealed record Audio(IRandomAccessStream Stream, string ContentType, double Speed) : IDisposable
-{
-    public void Dispose() => Stream.Dispose();
-}
 
 interface IVoice : IDisposable
 {
@@ -17,7 +12,7 @@ interface IVoice : IDisposable
     bool IsNatural { get; }
 
     /// <summary>Prépare le son à la vitesse la plus proche que sait faire la voix (<see cref="Audio.Speed"/>).</summary>
-    Task<Audio> SynthesizeAsync(string text, double speed);
+    Task<Audio> SynthesizeAsync(Chunk chunk, double speed);
 }
 
 sealed class WinRtVoice : IVoice
@@ -27,17 +22,28 @@ sealed class WinRtVoice : IVoice
     public WinRtVoice(Windows.Media.SpeechSynthesis.VoiceInformation info)
     {
         synthesizer.Voice = info;
+        synthesizer.Options.IncludeWordBoundaryMetadata = true;
     }
 
     public string Name => synthesizer.Voice.DisplayName;
 
     public bool IsNatural => false;
 
-    public async Task<Audio> SynthesizeAsync(string text, double speed)
+    public async Task<Audio> SynthesizeAsync(Chunk chunk, double speed)
     {
         synthesizer.Options.SpeakingRate = speed;
-        var stream = await synthesizer.SynthesizeTextToStreamAsync(text);
-        return new Audio(stream, stream.ContentType, speed);
+        using var stream = await synthesizer.SynthesizeTextToStreamAsync(chunk.Text);
+        var marks = stream.TimedMetadataTracks
+            .SelectMany(track => track.Cues)
+            .OfType<SpeechCue>()
+            .Where(cue => cue.StartPositionInInput is not null)
+            .Select(cue => new Audio.Mark(cue.StartPositionInInput!.Value, cue.StartTime))
+            .OrderBy(mark => mark.Position)
+            .ToList();
+
+        var buffer = new MemoryStream();
+        await stream.AsStreamForRead().CopyToAsync(buffer);
+        return new Audio(buffer.ToArray(), stream.ContentType, speed, Audio.Locate(chunk, marks));
     }
 
     public void Dispose() => synthesizer.Dispose();
@@ -45,7 +51,9 @@ sealed class WinRtVoice : IVoice
 
 sealed class SapiVoice : IVoice
 {
-    readonly SapiSynthesizer synthesizer = new();
+    static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
+
+    readonly SapiSynthesizer synthesizer = CreateSynthesizer();
     readonly Lock gate = new();
 
     public SapiVoice(string name, bool isNatural)
@@ -59,20 +67,39 @@ sealed class SapiVoice : IVoice
 
     public bool IsNatural { get; }
 
-    public Task<Audio> SynthesizeAsync(string text, double speed) => Task.Run(() =>
+    public Task<Audio> SynthesizeAsync(Chunk chunk, double speed) => Task.Run(() =>
     {
         int rate = Enumerable.Range(-10, 21).MinBy(r => Math.Abs(SpeedOf(r) - speed));
         var buffer = new MemoryStream();
+        var marks = new List<Audio.Mark>();
+        var completed = new TaskCompletionSource();
+
+        void OnWord(object? sender, SpeakProgressEventArgs e) => marks.Add(new(e.CharacterPosition, e.AudioPosition));
+        void OnCompleted(object? sender, SpeakCompletedEventArgs e)
+        {
+            if (e.Error is null)
+                completed.TrySetResult();
+            else
+                completed.TrySetException(e.Error);
+        }
+
         lock (gate)
         {
+            synthesizer.SpeakProgress += OnWord;
+            synthesizer.SpeakCompleted += OnCompleted;
             try
             {
                 synthesizer.Rate = rate;
                 synthesizer.SetOutputToWaveStream(buffer);
-                synthesizer.Speak(text);
+
+                // Speak ne signale pas quand les repères des mots sont tous arrivés, SpeakAsync si.
+                synthesizer.SpeakAsync(chunk.Text);
+                completed.Task.WaitAsync(Timeout).GetAwaiter().GetResult();
             }
             finally
             {
+                synthesizer.SpeakProgress -= OnWord;
+                synthesizer.SpeakCompleted -= OnCompleted;
                 synthesizer.SetOutputToNull();
             }
         }
@@ -80,9 +107,23 @@ sealed class SapiVoice : IVoice
         if (buffer.Length <= 44)
             throw new InvalidOperationException("la voix n'a produit aucun son");
 
-        buffer.Position = 0;
-        return new Audio(buffer.AsRandomAccessStream(), "audio/wav", SpeedOf(rate));
+        return new Audio(buffer.ToArray(), "audio/wav", SpeedOf(rate), Audio.Locate(chunk, marks));
     });
+
+    // Sans contexte d'interface, pour que les repères n'attendent pas le fil de l'interface.
+    static SapiSynthesizer CreateSynthesizer()
+    {
+        var context = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(null);
+        try
+        {
+            return new SapiSynthesizer();
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(context);
+        }
+    }
 
     // En arrière-plan : une synthèse en cours garde le verrou le temps de finir.
     public void Dispose() => Task.Run(() =>

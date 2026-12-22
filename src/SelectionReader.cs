@@ -1,22 +1,27 @@
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace Lecto;
 
+/// <summary>Le texte sélectionné, avec sa version HTML si l'appli la donne.</summary>
+/// <param name="IsWholeLine">Rien n'était sélectionné : l'éditeur a copié toute la ligne du curseur.</param>
+sealed record Selection(string Text, string? Html, bool IsWholeLine);
+
 static class SelectionReader
 {
-    static readonly int[] HeldKeys = [Native.VkShift, Native.VkControl, Native.VkMenu, Native.VkLWin, Native.VkRWin, Native.VkSpace];
+    static readonly int[] HeldKeys = [Native.VkShift, Native.VkControl, Native.VkMenu, Native.VkLWin, Native.VkRWin];
 
-    public static async Task<string?> CaptureAsync()
+    public static async Task<Selection?> CaptureAsync(Keys shortcutKey, TimeSpan timeout)
     {
-        await WaitForKeysReleasedAsync();
+        await WaitForKeysReleasedAsync(shortcutKey);
 
         var backup = ClipboardBackup.Take();
         uint before = Native.GetClipboardSequenceNumber();
-        Native.SendCtrlC();
+        Native.SendCopy();
 
-        string? text = null;
+        Selection? selection = null;
         bool changed = false;
-        long deadline = Environment.TickCount64 + 800;
+        long deadline = Environment.TickCount64 + (long)timeout.TotalMilliseconds;
         while (Environment.TickCount64 < deadline)
         {
             await Task.Delay(25);
@@ -25,30 +30,35 @@ static class SelectionReader
 
             changed = true;
             await Task.Delay(40);
-            text = await ReadTextAsync();
+            selection = await ReadAsync();
             break;
         }
 
         if (changed)
             backup.Restore();
 
-        return string.IsNullOrWhiteSpace(text) ? null : text;
+        return selection;
     }
 
-    static async Task WaitForKeysReleasedAsync()
+    static async Task WaitForKeysReleasedAsync(Keys shortcutKey)
     {
         long deadline = Environment.TickCount64 + 1500;
-        while (Environment.TickCount64 < deadline && HeldKeys.Any(Native.IsKeyDown))
+        while (Environment.TickCount64 < deadline && HeldKeys.Append((int)shortcutKey).Any(Native.IsKeyDown))
             await Task.Delay(15);
     }
 
-    static async Task<string?> ReadTextAsync()
+    static async Task<Selection?> ReadAsync()
     {
         for (int attempt = 0; attempt < 5; attempt++)
         {
             try
             {
-                return Clipboard.ContainsText() ? Clipboard.GetText() : null;
+                var text = Clipboard.ContainsText() ? Clipboard.GetText() : null;
+                if (string.IsNullOrWhiteSpace(text))
+                    return null;
+
+                var html = Clipboard.ContainsText(TextDataFormat.Html) ? Clipboard.GetText(TextDataFormat.Html) : null;
+                return new Selection(text, html, IsWholeLineCopy());
             }
             catch (ExternalException)
             {
@@ -57,6 +67,16 @@ static class SelectionReader
         }
 
         return null;
+    }
+
+    // Visual Studio pose un format à lui, VS Code et ses dérivés une note dans les données de Chromium.
+    static bool IsWholeLineCopy()
+    {
+        if (Clipboard.ContainsData("VisualStudioEditorOperationsLineCutCopyClipboardTag"))
+            return true;
+
+        return Clipboard.TryGetData<MemoryStream>("Chromium Web Custom MIME Data Format", out var data)
+            && Encoding.Unicode.GetString(data.ToArray()).Contains("\"isFromEmptySelection\":true", StringComparison.Ordinal);
     }
 
     sealed class ClipboardBackup(DataObject? data)
