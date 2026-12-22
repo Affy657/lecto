@@ -1,3 +1,4 @@
+using System.Text.Encodings.Web;
 using System.Text.Json;
 
 namespace Lecto;
@@ -7,10 +8,17 @@ sealed class Settings
     public const double MinSpeed = 0.8;
     public const double MaxSpeed = 2.4;
 
+    public static readonly Shortcut DefaultRead = new(Modifiers.Win | Modifiers.Alt, Keys.Space);
+    public static readonly Shortcut DefaultRepeat = new(Modifiers.Win | Modifiers.Alt, Keys.Back);
+
     static readonly string FilePath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Lecto", "reglages.json");
 
-    static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
+    static readonly JsonSerializerOptions Json = new()
+    {
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
 
     public double Speed { get; set; } = 1.4;
 
@@ -18,6 +26,10 @@ sealed class Settings
 
     /// <summary>Nom de la voix choisie, ou null pour prendre la meilleure disponible.</summary>
     public string? Voice { get; set; }
+
+    public string ReadShortcut { get; set; } = DefaultRead.ToString();
+
+    public string RepeatShortcut { get; set; } = DefaultRepeat.ToString();
 
     public static Settings Load()
     {

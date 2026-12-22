@@ -45,17 +45,11 @@ static class Program
     static void Run(string? forcedVoice, EventWaitHandle showSignal, bool showWindow)
     {
         var app = new TrayApp(forcedVoice);
-        if (!app.Started)
-        {
-            app.ExitThread();
-            return;
-        }
-
         var ui = SynchronizationContext.Current!;
         var registration = ThreadPool.RegisterWaitForSingleObject(
             showSignal, (_, _) => ui.Post(_ => app.ShowSettings(), null), null, Timeout.Infinite, executeOnlyOnce: false);
 
-        if (showWindow)
+        if (showWindow || !app.CanRead)
             app.ShowSettings();
 
         Application.Run(app);

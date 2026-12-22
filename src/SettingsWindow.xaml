@@ -3,13 +3,14 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Lecto"
         Icon="/Lecto;component/assets/lecto.ico"
-        Width="440" SizeToContent="Height" ResizeMode="CanMinimize"
+        Width="460" SizeToContent="Height" ResizeMode="CanMinimize"
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource Night}" Foreground="{DynamicResource Text}"
         FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="15"
         UseLayoutRounding="True">
 
     <Window.Resources>
+        <SolidColorBrush x:Key="Warning" Color="#FFC069" />
         <SolidColorBrush x:Key="Night" Color="#15172E" />
         <SolidColorBrush x:Key="Raised" Color="#262A52" />
         <SolidColorBrush x:Key="RaisedHover" Color="#323768" />
@@ -98,6 +99,34 @@
             </Setter>
         </Style>
 
+        <Style x:Key="RowButton" TargetType="ButtonBase">
+            <Setter Property="DockPanel.Dock" Value="Right" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Foreground" Value="{StaticResource Text}" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ButtonBase">
+                        <Border x:Name="Pill" Background="{StaticResource Raised}" CornerRadius="12" Padding="16,9">
+                            <ContentPresenter HorizontalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Pill" Property="Background" Value="{StaticResource RaisedHover}" />
+                            </Trigger>
+                            <Trigger Property="ToggleButton.IsChecked" Value="True">
+                                <Setter TargetName="Pill" Property="Background" Value="{StaticResource Accent}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="RowLabel" TargetType="TextBlock">
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+
         <Style TargetType="Button">
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Foreground" Value="White" />
@@ -131,7 +160,7 @@
             <Image x:Name="Logo" Width="52" Height="52" RenderOptions.BitmapScalingMode="HighQuality" />
             <StackPanel Margin="16,0,0,0" VerticalAlignment="Center">
                 <TextBlock Text="Lecto est lancé" FontSize="21" FontWeight="SemiBold" />
-                <TextBlock Text="Sélectionne un texte, puis Win + Alt + Espace" FontSize="14" Foreground="{StaticResource Muted}" />
+                <TextBlock x:Name="HintText" FontSize="14" TextWrapping="Wrap" Foreground="{StaticResource Muted}" />
             </StackPanel>
         </StackPanel>
 
@@ -151,6 +180,23 @@
 
         <TextBlock Text="Voix" FontWeight="SemiBold" Margin="0,16,0,10" />
         <WrapPanel x:Name="VoicePanel" />
+
+        <TextBlock Text="Raccourcis" FontWeight="SemiBold" Margin="0,10,0,10" />
+        <DockPanel>
+            <ToggleButton x:Name="ReadButton" Style="{StaticResource RowButton}" AutomationProperties.LabeledBy="{Binding ElementName=ReadLabel}" />
+            <TextBlock x:Name="ReadLabel" Text="Lire, pause, reprendre" Style="{StaticResource RowLabel}" />
+        </DockPanel>
+        <DockPanel Margin="0,8,0,0">
+            <ToggleButton x:Name="RepeatButton" Style="{StaticResource RowButton}" AutomationProperties.LabeledBy="{Binding ElementName=RepeatLabel}" />
+            <TextBlock x:Name="RepeatLabel" Text="Relire la phrase" Style="{StaticResource RowLabel}" />
+        </DockPanel>
+        <TextBlock x:Name="ShortcutMessage" Margin="0,10,0,0" FontSize="14" Foreground="{StaticResource Warning}"
+                   TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
+
+        <DockPanel Margin="0,18,0,0">
+            <Button Content="Modifier la liste" Style="{StaticResource RowButton}" Click="OnEditPronunciations" />
+            <TextBlock Text="Prononciations" FontWeight="SemiBold" Style="{StaticResource RowLabel}" />
+        </DockPanel>
 
         <Button x:Name="TestButton" Content="Écouter un essai" Margin="0,18,0,0" Click="OnTest" />
         <TextBlock Text="Tu peux fermer cette fenêtre : Lecto reste actif près de l'horloge."

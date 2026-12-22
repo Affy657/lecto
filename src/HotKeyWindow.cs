@@ -2,22 +2,30 @@ namespace Lecto;
 
 sealed class HotKeyWindow : NativeWindow, IDisposable
 {
-    public const uint ModAlt = 0x0001;
-    public const uint ModControl = 0x0002;
-    public const uint ModWin = 0x0008;
     const uint ModNoRepeat = 0x4000;
     const int WmHotKey = 0x0312;
     const int Id = 1;
 
-    public HotKeyWindow(uint modifiers, Keys key)
-    {
-        CreateHandle(new CreateParams { Parent = new IntPtr(-3) });
-        Registered = Native.RegisterHotKey(Handle, Id, modifiers | ModNoRepeat, (uint)key);
-    }
+    public HotKeyWindow() => CreateHandle(new CreateParams { Parent = new IntPtr(-3) });
 
     public event Action? Pressed;
 
-    public bool Registered { get; }
+    public bool Registered { get; private set; }
+
+    public bool Register(Shortcut shortcut)
+    {
+        Unregister();
+        Registered = Native.RegisterHotKey(Handle, Id, (uint)shortcut.Modifiers | ModNoRepeat, (uint)shortcut.Key);
+        return Registered;
+    }
+
+    public void Unregister()
+    {
+        if (Registered)
+            Native.UnregisterHotKey(Handle, Id);
+
+        Registered = false;
+    }
 
     protected override void WndProc(ref Message m)
     {
@@ -32,9 +40,7 @@ sealed class HotKeyWindow : NativeWindow, IDisposable
         if (Handle == IntPtr.Zero)
             return;
 
-        if (Registered)
-            Native.UnregisterHotKey(Handle, Id);
-
+        Unregister();
         DestroyHandle();
     }
 }

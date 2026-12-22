@@ -4,14 +4,23 @@ using Windows.Media.Playback;
 
 namespace Lecto;
 
+enum ReaderState
+{
+    Idle,
+    Playing,
+    Paused,
+}
+
 sealed class Reader : IDisposable
 {
     readonly Settings settings;
     readonly string? forcedVoice;
     IVoice voice;
     MediaPlayer? player;
-    double playerSpeed = 1;
-    TaskCompletionSource<bool>? playback;
+    Audio? playing;
+    int playingIndex;
+    bool goBack;
+    TaskCompletionSource? playback;
     int session;
 
     public Reader(Settings settings, string? forcedVoice)
@@ -21,11 +30,11 @@ sealed class Reader : IDisposable
         voice = VoiceCatalog.Create(WantedVoice);
     }
 
-    public event Action<bool>? PlayingChanged;
+    public event Action<ReaderState>? StateChanged;
 
     public event Action<string>? VoiceChanged;
 
-    public bool IsPlaying { get; private set; }
+    public ReaderState State { get; private set; }
 
     public string VoiceName => voice.Name;
 
@@ -38,11 +47,11 @@ sealed class Reader : IDisposable
     /// <summary>Applique la vitesse et le volume tout de suite, même au milieu d'une lecture.</summary>
     public void ApplySoundSettings()
     {
-        if (player is not { } current)
+        if (player is null || playing is null)
             return;
 
-        current.Volume = settings.Volume;
-        current.PlaybackSession.PlaybackRate = settings.Speed / playerSpeed;
+        player.Volume = settings.Volume;
+        player.PlaybackSession.PlaybackRate = settings.Speed / playing.Speed;
     }
 
     public void ApplyVoiceSetting()
@@ -54,72 +63,128 @@ sealed class Reader : IDisposable
     public async Task SpeakAsync(string text)
     {
         Stop();
+        var chunks = Chunker.Split(text);
+        if (chunks.Count == 0)
+            return;
+
         int token = ++session;
-        SetPlaying(true);
+        SetState(ReaderState.Playing);
         UpgradeVoice();
 
-        var chunks = Chunker.Split(text);
         Log.Write($"Lecture de {text.Length} caractères en {chunks.Count} morceau(x) avec {voice.Name}");
         var total = Stopwatch.StartNew();
+        bool started = false;
 
-        Task<Audio>? pending = SynthesizeAsync(chunks[0]);
-        for (int i = 0; i < chunks.Count; i++)
+        // Gardés jusqu'à la fin de la lecture, pour pouvoir revenir en arrière.
+        var sounds = new Task<Audio>?[chunks.Count];
+        Task<Audio> Prepare(int index) => sounds[index] ??= SynthesizeAsync(chunks[index]);
+
+        int i = 0;
+        bool fromLastSentence = false;
+        while (i < chunks.Count)
         {
             Audio audio;
             try
             {
-                audio = await pending!;
+                audio = await Prepare(i);
             }
             catch (Exception ex)
             {
+                if (token != session)
+                    return;
+
                 Log.Write($"Échec de la synthèse : {ex.Message}");
                 break;
             }
 
             if (token != session)
-            {
-                audio.Dispose();
                 return;
-            }
 
-            if (i == 0)
+            if (!started)
                 Log.Write($"Début de la lecture après {total.ElapsedMilliseconds} ms");
 
-            pending = i + 1 < chunks.Count ? SynthesizeAsync(chunks[i + 1]) : null;
-            bool completed = await PlayAsync(audio);
-            if (!completed || token != session)
-            {
-                Discard(pending);
-                return;
-            }
-        }
+            started = true;
+            if (i + 1 < chunks.Count)
+                Observe(Prepare(i + 1));
 
-        if (token != session)
-            return;
+            await PlayAsync(audio, i, fromLastSentence ? audio.Sentences[^1] : TimeSpan.Zero);
+            if (token != session)
+                return;
+
+            fromLastSentence = goBack;
+            i += goBack ? -1 : 1;
+            goBack = false;
+        }
 
         Log.Write($"Lecture terminée après {total.Elapsed.TotalSeconds:0.0} s");
         ReleasePlayer();
-        SetPlaying(false);
+        SetState(ReaderState.Idle);
+    }
+
+    public void Pause()
+    {
+        if (State != ReaderState.Playing)
+            return;
+
+        player?.Pause();
+        SetState(ReaderState.Paused);
+        Log.Write("Lecture en pause");
+    }
+
+    public void Resume()
+    {
+        if (State != ReaderState.Paused)
+            return;
+
+        SetState(ReaderState.Playing);
+        player?.Play();
+        Log.Write("Lecture reprise");
+    }
+
+    /// <summary>Relit la phrase en cours, ou celle d'avant si elle vient de commencer.</summary>
+    public void RepeatSentence()
+    {
+        if (State == ReaderState.Idle || player is null || playing is null)
+            return;
+
+        SetState(ReaderState.Playing);
+        var from = playing.RepeatFrom(player.PlaybackSession.Position);
+        if (from is null && playingIndex > 0)
+        {
+            goBack = true;
+            playback?.TrySetResult();
+        }
+        else
+        {
+            player.PlaybackSession.Position = from ?? TimeSpan.Zero;
+            player.Play();
+        }
+
+        Log.Write("Phrase relue");
     }
 
     public void Stop()
     {
-        if (!IsPlaying)
+        if (State == ReaderState.Idle)
             return;
 
-        session++;
-        ReleasePlayer();
-        playback?.TrySetResult(false);
-        SetPlaying(false);
+        End();
+        SetState(ReaderState.Idle);
         Log.Write("Lecture arrêtée");
     }
 
     public void Dispose()
     {
-        session++;
-        ReleasePlayer();
-        playback?.TrySetResult(false);
+        End();
         voice.Dispose();
+    }
+
+    void End()
+    {
+        session++;
+        goBack = false;
+        ReleasePlayer();
+        playback?.TrySetResult();
     }
 
     void UpgradeVoice()
@@ -135,7 +200,7 @@ sealed class Reader : IDisposable
             SwitchTo(better);
     }
 
-    async Task<Audio> SynthesizeAsync(string chunk)
+    async Task<Audio> SynthesizeAsync(Chunk chunk)
     {
         var used = voice;
         try
@@ -150,28 +215,39 @@ sealed class Reader : IDisposable
         }
     }
 
-    Task<bool> PlayAsync(Audio audio)
+    Task PlayAsync(Audio audio, int index, TimeSpan from)
     {
         ReleasePlayer();
-        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var next = new MediaPlayer
-        {
-            AudioCategory = MediaPlayerAudioCategory.Speech,
-            Source = MediaSource.CreateFromStream(audio.Stream, audio.ContentType),
-        };
+        var ui = SynchronizationContext.Current!;
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var next = new MediaPlayer { AudioCategory = MediaPlayerAudioCategory.Speech };
         next.CommandManager.IsEnabled = false;
-        next.MediaEnded += (_, _) => done.TrySetResult(true);
+        next.MediaEnded += (_, _) => done.TrySetResult();
         next.MediaFailed += (_, e) =>
         {
             Log.Write($"Échec de lecture d'un morceau : {e.ErrorMessage}");
-            done.TrySetResult(true);
+            done.TrySetResult();
         };
+        // La position ne peut être choisie qu'une fois le son ouvert.
+        next.MediaOpened += (_, _) => ui.Post(_ =>
+        {
+            if (!ReferenceEquals(player, next))
+                return;
+
+            if (from > TimeSpan.Zero)
+                next.PlaybackSession.Position = from;
+
+            ApplySoundSettings();
+            if (State == ReaderState.Playing)
+                next.Play();
+        }, null);
 
         player = next;
-        playerSpeed = audio.Speed;
+        playing = audio;
+        playingIndex = index;
         playback = done;
         ApplySoundSettings();
-        next.Play();
+        next.Source = MediaSource.CreateFromStream(new MemoryStream(audio.Data).AsRandomAccessStream(), audio.ContentType);
         return done.Task;
     }
 
@@ -188,6 +264,7 @@ sealed class Reader : IDisposable
     {
         var current = player;
         player = null;
+        playing = null;
         if (current is null)
             return;
 
@@ -195,19 +272,16 @@ sealed class Reader : IDisposable
         current.Dispose();
     }
 
-    void SetPlaying(bool playing)
+    void SetState(ReaderState state)
     {
-        if (IsPlaying == playing)
+        if (State == state)
             return;
 
-        IsPlaying = playing;
-        PlayingChanged?.Invoke(playing);
+        State = state;
+        StateChanged?.Invoke(state);
     }
 
-    static void Discard(Task<Audio>? pending) =>
-        pending?.ContinueWith(t =>
-        {
-            if (t.IsCompletedSuccessfully)
-                t.Result.Dispose();
-        }, TaskScheduler.Default);
+    // Un morceau préparé d'avance peut échouer sans que personne ne l'attende.
+    static void Observe(Task task) =>
+        task.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
 }

@@ -6,20 +6,23 @@ Petite appli Windows qui lit à voix haute le texte sélectionné, dans n'import
 
 1. Sélectionne du texte.
 2. Appuie sur **Win+Alt+Espace** : la lecture démarre.
-3. Appuie à nouveau sur **Win+Alt+Espace** pour arrêter.
+3. Appuie à nouveau sur **Win+Alt+Espace** pour mettre en pause, puis pour reprendre. Si un autre texte est sélectionné, c'est lui qui est lu.
+4. **Win+Alt+Retour arrière** relit la phrase en cours, ou celle d'avant si elle vient de commencer.
 
-L'appli vit dans la zone de notification, près de l'horloge. Clic dessus pour les réglages, clic droit pour arrêter la lecture ou quitter.
+L'appli vit dans la zone de notification, près de l'horloge. Clic dessus pour les réglages, clic droit pour mettre en pause, arrêter la lecture ou quitter.
 
 L'icône Lecto du bureau (ou du menu Démarrer) lance l'appli, ou ouvre ses réglages si elle tourne déjà.
 
 ## Réglages
 
-Vitesse (x 0,8 à x 2,4), volume et voix. La vitesse et le volume changent tout de suite, même pendant une lecture. Ils sont gardés dans `%LOCALAPPDATA%\Lecto\reglages.json`.
+Vitesse (x 0,8 à x 2,4), volume, voix et raccourcis. La vitesse et le volume changent tout de suite, même pendant une lecture. Les réglages sont gardés dans `%LOCALAPPDATA%\Lecto\reglages.json`.
 
 ## Fonctionnement
 
-- Copie la sélection avec un Ctrl+C simulé, puis remet le presse-papiers tel qu'il était.
+- Copie la sélection avec un Ctrl+C simulé (Ctrl+Inser dans un terminal, où Ctrl+C arrêterait la commande en cours), puis remet le presse-papiers tel qu'il était.
 - Retire les liens et les symboles de mise en forme (titres, puces, gras, tableaux) avant la lecture.
+- Annonce « Bloc de code » au lieu de lire le code, et ne garde que le nom du fichier dans un chemin. Si seul du code est sélectionné, il est lu.
+- Remplace les mots que la voix dit mal, d'après la liste ouverte par « Modifier la liste » dans les réglages.
 - Lit par morceaux : le premier part tout de suite, les suivants sont préparés pendant la lecture.
 - Voix : une voix naturelle française locale (Denise en priorité) si elle est accessible aux applis, sinon Julie. Le changement se fait tout seul à la lecture suivante, et si la voix naturelle tombe en panne, l'appli revient à Julie.
 
@@ -45,6 +48,13 @@ Les icônes sont dessinées par `scripts\icone.ps1`.
 
 Prérequis : SDK .NET 10, Windows 10 2004 ou plus récent.
 
+## Tests
+
+```powershell
+dotnet test tests\Lecto.Tests
+```
+
+Ils couvrent le nettoyage du texte, son découpage, la relecture d'une phrase, les prononciations et les raccourcis. GitHub les lance à chaque push.
 
 ## Licence
 

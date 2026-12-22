@@ -2,68 +2,67 @@ namespace Lecto;
 
 sealed class TrayApp : ApplicationContext
 {
-    const string Shortcut = "Win+Alt+Espace";
+    static readonly TimeSpan CopyTimeout = TimeSpan.FromMilliseconds(800);
+
+    // Plus court en pause : sans sélection, la reprise ne doit pas se faire attendre.
+    static readonly TimeSpan CopyTimeoutWhenPaused = TimeSpan.FromMilliseconds(350);
 
     readonly NotifyIcon tray;
+    readonly ToolStripMenuItem pauseItem;
     readonly ToolStripMenuItem stopItem;
-    readonly HotKeyWindow hotKey;
+    readonly ToolStripMenuItem shortcutItem;
     readonly Settings settings = Settings.Load();
+    readonly Shortcuts shortcuts;
     readonly Reader reader;
     readonly Icon idleIcon = TrayIcons.Create(active: false);
     readonly Icon activeIcon = TrayIcons.Create(active: true);
     bool capturing;
+    string? lastSelection;
     SettingsWindow? window;
 
     public TrayApp(string? forcedVoice)
     {
         reader = new Reader(settings, forcedVoice);
-        reader.PlayingChanged += OnPlayingChanged;
         Log.Write($"Voix : {reader.VoiceName}");
 
-        stopItem = new ToolStripMenuItem("Arrêter la lecture", null, (_, _) => reader.Stop()) { Enabled = false };
+        pauseItem = new ToolStripMenuItem("Mettre en pause", null, (_, _) => TogglePause());
+        stopItem = new ToolStripMenuItem("Arrêter la lecture", null, (_, _) => reader.Stop());
+        shortcutItem = new ToolStripMenuItem { Enabled = false };
         var voiceItem = new ToolStripMenuItem($"Voix : {reader.VoiceName}") { Enabled = false };
         reader.VoiceChanged += name => voiceItem.Text = $"Voix : {name}";
         var menu = new ContextMenuStrip();
         menu.Items.Add(new ToolStripMenuItem("Réglages", null, (_, _) => ShowSettings()));
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(new ToolStripMenuItem($"Raccourci : {Shortcut}") { Enabled = false });
+        menu.Items.Add(shortcutItem);
         menu.Items.Add(voiceItem);
         menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(pauseItem);
         menu.Items.Add(stopItem);
         menu.Items.Add(new ToolStripMenuItem("Quitter", null, (_, _) => ExitThread()));
 
-        tray = new NotifyIcon
-        {
-            Icon = idleIcon,
-            Text = $"Lecto : sélectionne du texte puis {Shortcut}",
-            ContextMenuStrip = menu,
-            Visible = true,
-        };
+        tray = new NotifyIcon { ContextMenuStrip = menu };
         tray.MouseClick += (_, e) =>
         {
             if (e.Button == MouseButtons.Left)
                 ShowSettings();
         };
 
-        hotKey = new HotKeyWindow(HotKeyWindow.ModWin | HotKeyWindow.ModAlt, Keys.Space);
-        if (!hotKey.Registered)
-        {
-            Log.Write("Raccourci déjà pris");
-            MessageBox.Show($"Le raccourci {Shortcut} est déjà utilisé par une autre application.", "Lecto");
-            return;
-        }
-
-        hotKey.Pressed += OnHotKey;
-        Started = true;
+        shortcuts = new Shortcuts(settings);
+        shortcuts.Pressed += OnShortcut;
+        shortcuts.Changed += ShowState;
+        reader.StateChanged += _ => ShowState();
+        ShowState();
+        tray.Visible = true;
     }
 
-    public bool Started { get; }
+    /// <summary>Faux quand le raccourci de lecture est pris : il faut en choisir un autre dans les réglages.</summary>
+    public bool CanRead => shortcuts.IsActive(ShortcutAction.Read);
 
     public void ShowSettings()
     {
         if (window is null)
         {
-            window = new SettingsWindow(settings, reader);
+            window = new SettingsWindow(settings, reader, shortcuts);
             window.Closed += (_, _) => window = null;
             System.Windows.Forms.Integration.ElementHost.EnableModelessKeyboardInterop(window);
             window.Show();
@@ -75,21 +74,51 @@ sealed class TrayApp : ApplicationContext
         window.Activate();
     }
 
-    async void OnHotKey()
+    void OnShortcut(ShortcutAction action)
     {
-        if (reader.IsPlaying)
-        {
-            reader.Stop();
-            return;
-        }
+        if (action == ShortcutAction.Repeat)
+            reader.RepeatSentence();
+        else if (reader.State == ReaderState.Playing)
+            reader.Pause();
+        else
+            ReadSelection();
+    }
 
+    void TogglePause()
+    {
+        if (reader.State == ReaderState.Playing)
+            reader.Pause();
+        else
+            reader.Resume();
+    }
+
+    /// <summary>Lit la sélection. En pause, reprend la lecture si aucun autre texte n'est sélectionné.</summary>
+    async void ReadSelection()
+    {
         if (capturing)
             return;
 
-        capturing = true;
         try
         {
-            var selection = await SelectionReader.CaptureAsync();
+            bool paused = reader.State == ReaderState.Paused;
+            Selection? selection;
+            capturing = true;
+            try
+            {
+                selection = await SelectionReader.CaptureAsync(
+                    shortcuts[ShortcutAction.Read].Key, paused ? CopyTimeoutWhenPaused : CopyTimeout);
+            }
+            finally
+            {
+                capturing = false;
+            }
+
+            if (paused && (selection is null || selection.IsWholeLine || selection.Text == lastSelection))
+            {
+                reader.Resume();
+                return;
+            }
+
             if (selection is null)
             {
                 Log.Write("Aucun texte sélectionné");
@@ -97,34 +126,36 @@ sealed class TrayApp : ApplicationContext
                 return;
             }
 
-            var speech = TextCleaner.ForSpeech(selection);
-            Log.Write($"Sélection de {selection.Length} caractères, {speech.Length} à lire");
-            if (speech.Length == 0)
-                return;
-
+            var speech = Pronunciations.Load().Apply(TextCleaner.ForSpeech(selection.Text, selection.Html));
+            Log.Write($"Sélection de {selection.Text.Length} caractères, {speech.Length} à lire");
+            lastSelection = selection.Text;
             await reader.SpeakAsync(speech);
         }
         catch (Exception ex)
         {
             Log.Write($"Erreur : {ex}");
         }
-        finally
-        {
-            capturing = false;
-        }
     }
 
-    void OnPlayingChanged(bool playing)
+    void ShowState()
     {
-        tray.Icon = playing ? activeIcon : idleIcon;
-        tray.Text = playing ? $"Lecto : lecture en cours ({Shortcut} pour arrêter)" : $"Lecto : sélectionne du texte puis {Shortcut}";
-        stopItem.Enabled = playing;
+        var shortcut = shortcuts[ShortcutAction.Read].Label;
+        tray.Icon = reader.State == ReaderState.Playing ? activeIcon : idleIcon;
+        tray.Text = reader.State switch
+        {
+            ReaderState.Playing => $"Lecto : lecture en cours ({shortcut} pour la pause)",
+            ReaderState.Paused => $"Lecto : en pause ({shortcut} pour reprendre)",
+            _ => $"Lecto : sélectionne du texte puis {shortcut}",
+        };
+        shortcutItem.Text = $"Raccourci : {shortcut}";
+        pauseItem.Text = reader.State == ReaderState.Paused ? "Reprendre" : "Mettre en pause";
+        pauseItem.Enabled = stopItem.Enabled = reader.State != ReaderState.Idle;
     }
 
     protected override void ExitThreadCore()
     {
         window?.Close();
-        hotKey.Dispose();
+        shortcuts.Dispose();
         reader.Dispose();
         tray.Visible = false;
         tray.Dispose();

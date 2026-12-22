@@ -14,11 +14,13 @@
     <AssemblyName>Lecto</AssemblyName>
     <RootNamespace>Lecto</RootNamespace>
     <Product>Lecto</Product>
-    <Version>0.2.0</Version>
+    <Version>0.3.0</Version>
+    <DefaultItemExcludes>$(DefaultItemExcludes);tests\**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>
     <Using Include="System.IO" />
+    <InternalsVisibleTo Include="Lecto.Tests" />
     <EmbeddedResource Include="assets\repos-*.ico;assets\lecture-*.ico" LogicalName="%(Filename)" />
     <Resource Include="assets\lecto.ico" />
   </ItemGroup>
